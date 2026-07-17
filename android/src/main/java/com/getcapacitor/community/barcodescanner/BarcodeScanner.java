@@ -7,8 +7,10 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.hardware.Camera;
+import android.util.Base64;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -34,6 +36,7 @@ import com.journeyapps.barcodescanner.BarcodeResult;
 import com.journeyapps.barcodescanner.BarcodeView;
 import com.journeyapps.barcodescanner.DefaultDecoderFactory;
 import com.journeyapps.barcodescanner.camera.CameraSettings;
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -290,10 +293,48 @@ public class BarcodeScanner extends Plugin implements BarcodeCallback {
             jsObject.put("hasContent", true);
             jsObject.put("content", barcodeResult.getText());
             jsObject.put("format", barcodeResult.getBarcodeFormat().name());
+
+            boolean returnImage = false;
+            PluginCall call = getSavedCall();
+            if (call != null) {
+                Boolean returnImageOpt = call.getBoolean("returnImage", false);
+                returnImage = returnImageOpt != null && returnImageOpt;
+            }
+            if (returnImage) {
+                Bitmap bitmap = barcodeResult.getBitmap();
+                if (bitmap != null) {
+                    final Bitmap bitmapRef = bitmap;
+                    new Thread(
+                        () -> {
+                            try {
+                                ByteArrayOutputStream stream = new ByteArrayOutputStream();
+                                bitmapRef.compress(Bitmap.CompressFormat.JPEG, 80, stream);
+                                byte[] bytes = stream.toByteArray();
+                                String base64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                                getActivity()
+                                    .runOnUiThread(
+                                        () -> {
+                                            jsObject.put("image", base64);
+                                            resolveBarcodeResult(jsObject, barcodeResult);
+                                        }
+                                    );
+                            } catch (Exception e) {
+                                Log.d("scanner", "Failed to encode barcode image", e);
+                                getActivity().runOnUiThread(() -> resolveBarcodeResult(jsObject, barcodeResult));
+                            }
+                        }
+                    ).start();
+                    return;
+                }
+            }
         } else {
             jsObject.put("hasContent", false);
         }
 
+        resolveBarcodeResult(jsObject, barcodeResult);
+    }
+
+    private void resolveBarcodeResult(JSObject jsObject, BarcodeResult barcodeResult) {
         PluginCall call = getSavedCall();
 
         if (call != null) {

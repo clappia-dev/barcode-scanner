@@ -1,9 +1,11 @@
 import Capacitor
+import CoreImage
 import Foundation
 import AVFoundation
+import CoreMedia
 
 @objc(BarcodeScanner)
-public class BarcodeScanner: CAPPlugin, AVCaptureMetadataOutputObjectsDelegate {
+public class BarcodeScanner: CAPPlugin, AVCaptureMetadataOutputObjectsDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     class CameraView: UIView {
         var videoPreviewLayer:AVCaptureVideoPreviewLayer?
@@ -56,6 +58,10 @@ public class BarcodeScanner: CAPPlugin, AVCaptureMetadataOutputObjectsDelegate {
     var captureSession:AVCaptureSession?
     var captureVideoPreviewLayer:AVCaptureVideoPreviewLayer?
     var metaOutput: AVCaptureMetadataOutput?
+    var videoDataOutput: AVCaptureVideoDataOutput?
+    var lastSampleBuffer: CMSampleBuffer?
+    let sampleBufferLock = NSLock()
+    var returnImageRequested: Bool = false
 
     var currentCamera: Int = 0
     var frontCamera: AVCaptureDevice?
@@ -171,6 +177,9 @@ public class BarcodeScanner: CAPPlugin, AVCaptureMetadataOutputObjectsDelegate {
             metaOutput = AVCaptureMetadataOutput()
             captureSession!.addOutput(metaOutput!)
             metaOutput!.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
+            videoDataOutput = AVCaptureVideoDataOutput()
+            videoDataOutput!.setSampleBufferDelegate(self, queue: DispatchQueue(label: "video.barcode.frame"))
+            captureSession!.addOutput(videoDataOutput!)
             captureVideoPreviewLayer = AVCaptureVideoPreviewLayer(session: captureSession!)
             cameraView.addPreviewLayer(captureVideoPreviewLayer)
             self.didRunCameraSetup = true
@@ -230,6 +239,8 @@ public class BarcodeScanner: CAPPlugin, AVCaptureMetadataOutputObjectsDelegate {
                 self.cameraView.removePreviewLayer()
                 self.captureVideoPreviewLayer = nil
                 self.metaOutput = nil
+                self.videoDataOutput = nil
+                self.lastSampleBuffer = nil
                 self.captureSession = nil
                 self.frontCamera = nil
                 self.backCamera = nil
@@ -370,6 +381,9 @@ public class BarcodeScanner: CAPPlugin, AVCaptureMetadataOutputObjectsDelegate {
                 jsObject["hasContent"] = true
                 jsObject["content"] = found.stringValue
                 jsObject["format"] = formatStringFromMetadata(found.type)
+                if returnImageRequested, let base64Image = captureFrameAsBase64() {
+                    jsObject["image"] = base64Image
+                }
             } else {
                 jsObject["hasContent"] = false
             }
@@ -389,6 +403,30 @@ public class BarcodeScanner: CAPPlugin, AVCaptureMetadataOutputObjectsDelegate {
                 self.destroy()
             }
         }
+    }
+
+    public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        sampleBufferLock.lock()
+        lastSampleBuffer = sampleBuffer
+        sampleBufferLock.unlock()
+    }
+
+    private func captureFrameAsBase64() -> String? {
+        sampleBufferLock.lock()
+        let buffer = lastSampleBuffer
+        sampleBufferLock.unlock()
+        guard let buffer = buffer else { return nil }
+        return sampleBufferToBase64Jpeg(buffer)
+    }
+
+    private func sampleBufferToBase64Jpeg(_ sampleBuffer: CMSampleBuffer) -> String? {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
+        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        let context = CIContext()
+        guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return nil }
+        let uiImage = UIImage(cgImage: cgImage)
+        guard let jpegData = uiImage.jpegData(compressionQuality: 0.8) else { return nil }
+        return jpegData.base64EncodedString()
     }
 
     private func formatStringFromMetadata(_ type: AVMetadataObject.ObjectType) -> String {
@@ -441,12 +479,14 @@ public class BarcodeScanner: CAPPlugin, AVCaptureMetadataOutputObjectsDelegate {
 
     @objc func startScan(_ call: CAPPluginCall) {
         self.savedCall = call
+        self.returnImageRequested = call.getBool("returnImage") ?? false
         self.scan()
     }
 
     @objc func startScanning(_ call: CAPPluginCall) {
         self.savedCall = call
         self.savedCall?.keepAlive = true
+        self.returnImageRequested = call.getBool("returnImage") ?? false
         scanningPaused = false
         lastScanResult = nil
         self.scan()

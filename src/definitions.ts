@@ -89,14 +89,14 @@ const _SupportedFormat = {
 export const SupportedFormat = _SupportedFormat satisfies {
   [k in SupportedFormat]: k;
 };
-export type SupportedFormat = typeof _SupportedFormat[keyof typeof _SupportedFormat];
+export type SupportedFormat = (typeof _SupportedFormat)[keyof typeof _SupportedFormat];
 
 export const CameraDirection = {
   FRONT: 'front',
   BACK: 'back',
 } as const;
 
-export type CameraDirection = typeof CameraDirection[keyof typeof CameraDirection];
+export type CameraDirection = (typeof CameraDirection)[keyof typeof CameraDirection];
 
 export interface ScanOptions {
   /**
@@ -112,6 +112,13 @@ export interface ScanOptions {
    * @since 2.1.0
    */
   cameraDirection?: CameraDirection;
+  /**
+   * When true, include base64 JPEG of the camera frame in the result when a barcode is successfully scanned.
+   * Default is false (no image capture).
+   *
+   * @since 6.0.0
+   */
+  returnImage?: boolean;
 }
 
 export interface StopScanOptions {
@@ -151,6 +158,12 @@ export interface IScanResultWithContent {
    * @since 2.1.0
    */
   format: string;
+  /**
+   * Base64-encoded JPEG of the camera frame when returnImage was true in scan options.
+   *
+   * @since 6.0.0
+   */
+  image?: string;
 }
 
 export interface IScanResultWithoutContent {

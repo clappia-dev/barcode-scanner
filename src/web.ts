@@ -168,11 +168,18 @@ export class BarcodeScannerWeb extends WebPlugin implements BarcodeScannerPlugin
         const reader = new BrowserQRCodeReader(hints);
         this._controls = await reader.decodeFromVideoElement(videoElement, (result, error, controls) => {
           if (!error && result && result.getText()) {
-            resolve({
+            const scanResult: IScanResultWithContent = {
               hasContent: true,
               content: result.getText(),
               format: result.getBarcodeFormat().toString(),
-            });
+            };
+            if (this._options?.returnImage) {
+              const imageBase64 = this._captureFrameAsBase64(videoElement);
+              if (imageBase64) {
+                scanResult.image = imageBase64;
+              }
+            }
+            resolve(scanResult);
             controls.stop();
             this._controls = null;
             this._stop();
@@ -183,6 +190,25 @@ export class BarcodeScannerWeb extends WebPlugin implements BarcodeScannerPlugin
         });
       }
     });
+  }
+
+  private _captureFrameAsBase64(video: HTMLVideoElement): string | null {
+    try {
+      if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+        return null;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      const prefix = 'data:image/jpeg;base64,';
+      return dataUrl.startsWith(prefix) ? dataUrl.slice(prefix.length) : dataUrl;
+    } catch {
+      return null;
+    }
   }
 
   private async _startVideo(): Promise<{}> {
